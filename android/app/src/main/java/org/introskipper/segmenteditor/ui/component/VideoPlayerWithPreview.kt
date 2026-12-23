@@ -32,7 +32,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -40,6 +40,8 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,14 +89,16 @@ fun VideoPlayerWithPreview(
     // Create ExoPlayer instance once - don't recreate on track changes
     val trackSelector = remember { DefaultTrackSelector(context) }
 
-    // Create simple data source factory without ResolvingDataSource
-    // Track parameters are now built into the URL upfront in PlayerViewModel.getStreamUrl()
+    // Track parameters are built into the URL in PlayerViewModel.getStreamUrl(). Reuse this
+    // factory for the media source and FFmpeg subtitle sources so both resolve URIs consistently.
     val dataSourceFactory = remember {
-        DefaultHttpDataSource.Factory()
+        DefaultDataSource.Factory(context)
     }
 
     val mediaFactory = remember {
-        DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
+        DefaultMediaSourceFactory(context, FfmpegSubtitleExtractorsFactory())
+            .setDataSourceFactory(dataSourceFactory)
+            .withFfmpegSubtitles(dataSourceFactory)
     }
     
     val exoPlayer = remember {
