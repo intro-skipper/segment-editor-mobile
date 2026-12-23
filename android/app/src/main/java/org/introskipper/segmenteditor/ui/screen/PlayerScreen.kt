@@ -121,6 +121,7 @@ import org.introskipper.segmenteditor.ui.preview.PreviewLoader
 import org.introskipper.segmenteditor.ui.state.PlayerEvent
 import org.introskipper.segmenteditor.ui.state.PlayerUiState
 import org.introskipper.segmenteditor.ui.viewmodel.PlayerViewModel
+import org.introskipper.segmenteditor.utils.getTranslatedString
 import java.util.Locale
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -903,7 +904,7 @@ fun PlayerScreen(
                                 onFailure = { error ->
                                     Toast.makeText(
                                         context,
-                                        error.message ?: translatedString(R.string.error_save_segment_failed),
+                                        error.message ?: context.getTranslatedString(R.string.error_save_segment_failed),
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }

@@ -1140,11 +1140,11 @@ class PlayerViewModel @Inject constructor(
      * Saves a segment (creates new or updates existing)
      */
     fun saveSegment(segment: Segment, onComplete: (Result<Segment>) -> Unit) {
-        if (!segmentSaveMutex.tryLock()) {
-            onComplete(Result.failure(Exception(translationService.getString(R.string.segment_save_in_progress))))
-            return
-        }
         viewModelScope.launch {
+            if (!segmentSaveMutex.tryLock()) {
+                onComplete(Result.failure(Exception(translationService.getString(R.string.segment_save_in_progress))))
+                return@launch
+            }
             try {
                 val savedSegment = saveSegmentInternal(segment)
                 if (savedSegment != null) {
@@ -1160,8 +1160,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
-     * Saves all segments using a delete-all-then-create-all batch pattern with parallel
-     * operations. Any previously in-flight save is cancelled before starting a new one.
+     * Saves all segments as one item-wide replacement. Duplicate requests are
+     * rejected while another segment save is in flight.
      */
     fun saveAllSegments(
         segments: List<Segment>,
@@ -1169,11 +1169,11 @@ class PlayerViewModel @Inject constructor(
         expectedRevision: String?,
         onComplete: (Result<List<Segment>>) -> Unit
     ) {
-        if (!segmentSaveMutex.tryLock()) {
-            onComplete(Result.failure(Exception(translationService.getString(R.string.segment_save_in_progress))))
-            return
-        }
         viewModelScope.launch {
+            if (!segmentSaveMutex.tryLock()) {
+                onComplete(Result.failure(Exception(translationService.getString(R.string.segment_save_in_progress))))
+                return@launch
+            }
             _uiState.update { it.copy(isBatchSaving = true) }
             try {
                 if (expectedRevision.isNullOrBlank()) {
