@@ -176,38 +176,6 @@ fun PlayerScreen(
         viewModel.createPreviewLoader(itemId, uiState.selectedMediaSourceId)
     }
     
-    // Handle events from ViewModel
-    LaunchedEffect(events) {
-        when (val event = events) {
-            is PlayerEvent.NavigateToPlayer -> {
-                viewModel.clearEvent()
-                navController.navigate(
-                    Screen.Player.createRoute(
-                        itemId = event.itemId,
-                        trackProgress = event.trackProgressToServer,
-                        fullscreen = event.fullscreen
-                    )
-                ) {
-                    // Pop current player from backstack to avoid loops
-                    popUpTo("${Screen.Player.route}/{itemId}") { inclusive = true }
-                }
-            }
-            is PlayerEvent.PlaybackEnded -> {
-                viewModel.clearEvent()
-                navigateBack(navController, uiState.mediaItem, viewModel, player?.currentPosition)
-            }
-            is PlayerEvent.ShowToast -> {
-                viewModel.clearEvent()
-                Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
-            }
-            is PlayerEvent.ShareExport -> {
-                viewModel.clearEvent()
-                context.shareExport(event.file)
-            }
-            else -> {}
-        }
-    }
-
     // Handle automatic skipping
     LaunchedEffect(uiState.autoSkipToMs) {
         uiState.autoSkipToMs?.let { skipToMs ->
@@ -243,9 +211,60 @@ fun PlayerScreen(
     // Local editing state for segments (unsaved changes)
     var editingSegments by remember(itemId) { mutableStateOf<List<Segment>>(emptyList()) }
     var segmentHasChanges by remember(itemId) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var showUnsavedChangesDialog by remember(itemId) { mutableStateOf(false) }
+    var isSavingAndLeaving by remember(itemId) { mutableStateOf(false) }
+    var pendingNavigation by remember(itemId) { mutableStateOf<(() -> Unit)?>(null) }
     // Stable keys for segments (used for tracking changes across segment updates/copies)
     var segmentKeys by remember(itemId) { mutableStateOf<Map<Segment, String>>(emptyMap()) }
     var nextClientId by remember(itemId) { mutableIntStateOf(0) }
+
+    val leavePlayer: () -> Unit = {
+        coroutineScope.launch {
+            navigateBack(navController, uiState.mediaItem, viewModel, player?.currentPosition)
+        }
+    }
+    val requestNavigation: (() -> Unit) -> Unit = { navigate ->
+        if (segmentHasChanges.values.any { it }) {
+            pendingNavigation = navigate
+            showUnsavedChangesDialog = true
+        } else {
+            navigate()
+        }
+    }
+
+    // Handle events from ViewModel after the local editor draft is available.
+    LaunchedEffect(events) {
+        when (val event = events) {
+            is PlayerEvent.NavigateToPlayer -> {
+                viewModel.clearEvent()
+                requestNavigation {
+                    navController.navigate(
+                        Screen.Player.createRoute(
+                            itemId = event.itemId,
+                            trackProgress = event.trackProgressToServer,
+                            fullscreen = event.fullscreen
+                        )
+                    ) {
+                        // Pop current player from backstack to avoid loops
+                        popUpTo("${Screen.Player.route}/{itemId}") { inclusive = true }
+                    }
+                }
+            }
+            is PlayerEvent.PlaybackEnded -> {
+                viewModel.clearEvent()
+                requestNavigation(leavePlayer)
+            }
+            is PlayerEvent.ShowToast -> {
+                viewModel.clearEvent()
+                Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+            }
+            is PlayerEvent.ShareExport -> {
+                viewModel.clearEvent()
+                context.shareExport(event.file)
+            }
+            else -> {}
+        }
+    }
     
     // Helper function to get or create a stable key for a segment
     fun getSegmentKey(segment: Segment): String {
@@ -420,9 +439,7 @@ fun PlayerScreen(
 
     // Mirror the back-icon behavior for the device back button.
     BackHandler {
-        coroutineScope.launch {
-            navigateBack(navController, uiState.mediaItem, viewModel, player?.currentPosition)
-        }
+        requestNavigation(leavePlayer)
     }
 
     Scaffold(
@@ -437,9 +454,7 @@ fun PlayerScreen(
                     title = { Text(uiState.mediaItem?.name ?: translatedString(R.string.player_title)) },
                     navigationIcon = {
                         IconButton(onClick = { 
-                            coroutineScope.launch {
-                                navigateBack(navController, uiState.mediaItem, viewModel, player?.currentPosition)
-                            }
+                            requestNavigation(leavePlayer)
                         }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, translatedString(R.string.back))
                         }
@@ -854,6 +869,79 @@ fun PlayerScreen(
             }
         )
     }
+
+    if (showUnsavedChangesDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSavingAndLeaving) {
+                    showUnsavedChangesDialog = false
+                    pendingNavigation = null
+                }
+            },
+            title = { Text(translatedString(R.string.segment_unsaved_title)) },
+            text = { Text(translatedString(R.string.segment_unsaved_message)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSavingAndLeaving,
+                    onClick = {
+                        isSavingAndLeaving = true
+                        viewModel.saveAllSegments(
+                            editingSegments,
+                            uiState.segments,
+                            uiState.segmentsEtag
+                        ) { result ->
+                            isSavingAndLeaving = false
+                            result.fold(
+                                onSuccess = {
+                                    segmentHasChanges = emptyMap()
+                                    showUnsavedChangesDialog = false
+                                    viewModel.refreshSegments(itemId)
+                                    val navigate = pendingNavigation
+                                    pendingNavigation = null
+                                    navigate?.invoke()
+                                },
+                                onFailure = { error ->
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: translatedString(R.string.error_save_segment_failed),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            )
+                        }
+                    }
+                ) {
+                    Text(translatedString(R.string.segment_save_and_leave))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        enabled = !isSavingAndLeaving,
+                        onClick = {
+                            segmentHasChanges = emptyMap()
+                            showUnsavedChangesDialog = false
+                            viewModel.refreshSegments(itemId)
+                            val navigate = pendingNavigation
+                            pendingNavigation = null
+                            navigate?.invoke()
+                        }
+                    ) {
+                        Text(translatedString(R.string.segment_discard_and_leave))
+                    }
+                    TextButton(
+                        enabled = !isSavingAndLeaving,
+                        onClick = {
+                            showUnsavedChangesDialog = false
+                            pendingNavigation = null
+                        }
+                    ) {
+                        Text(translatedString(R.string.cancel))
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -974,6 +1062,7 @@ private fun NextUpCard(
             }
         }
     }
+
 }
 
 suspend fun navigateBack(

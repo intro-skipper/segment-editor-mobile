@@ -13,6 +13,7 @@ import org.introskipper.segmenteditor.data.model.SegmentEditorSnapshot
 import org.introskipper.segmenteditor.data.model.SegmentReplaceRequest
 import org.introskipper.segmenteditor.data.model.SegmentType
 import retrofit2.Response
+import java.io.IOException
 
 /**
  * Repository for managing segment operations.
@@ -143,16 +144,58 @@ class SegmentRepository(private val apiService: JellyfinApiService) {
         segments: List<SegmentReplaceRequest>,
         ifMatch: String
     ): Result<Unit> {
-        return try {
+        var mayHaveApplied = false
+        val replaceResult = try {
             val response = replaceSegments(itemId, segments, ifMatch)
             if (response.isSuccessful) {
                 Result.success(Unit)
             } else {
+                mayHaveApplied = response.code() == 412
                 Result.failure(Exception("Failed to replace segments: ${response.code()} ${response.message()}"))
             }
         } catch (e: Exception) {
+            mayHaveApplied = e is IOException
             Result.failure(e)
         }
+
+        if (replaceResult.isSuccess) return replaceResult
+
+        // A lost reply can make a committed PUT look like a stale-revision
+        // failure on retry. Confirm against the same complete editor endpoint;
+        // the playback-facing endpoint can omit canonical rows and is not
+        // sufficient to prove that this replacement image was applied.
+        val originalError = replaceResult.exceptionOrNull() ?: return replaceResult
+        if (!mayHaveApplied) return replaceResult
+
+        val currentSnapshot = getEditorSegmentsResult(itemId).getOrNull()
+        if (currentSnapshot != null && sameSegmentContent(segments, currentSnapshot.segments)) {
+            return Result.success(Unit)
+        }
+        return replaceResult
+    }
+
+    private data class SegmentContent(val type: Int, val startTicks: Long, val endTicks: Long)
+
+    /** The server may assign IDs or return rows in a different order. */
+    private fun sameSegmentContent(
+        requested: List<SegmentReplaceRequest>,
+        current: List<Segment>
+    ): Boolean {
+        fun requestedContent() = requested
+            .map { SegmentContent(it.type, it.startTicks, it.endTicks) }
+            .sortedWith(compareBy(SegmentContent::type, SegmentContent::startTicks, SegmentContent::endTicks))
+
+        fun currentContent() = current
+            .map {
+                SegmentContent(
+                    SegmentType.stringToApiValue(it.type),
+                    it.startTicks,
+                    it.endTicks
+                )
+            }
+            .sortedWith(compareBy(SegmentContent::type, SegmentContent::startTicks, SegmentContent::endTicks))
+
+        return requestedContent() == currentContent()
     }
     
     /**

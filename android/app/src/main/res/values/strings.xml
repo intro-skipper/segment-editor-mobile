@@ -316,6 +316,11 @@
     <string name="segment_save_all">Save All</string>
     <string name="segment_saved">Segment saved successfully</string>
     <string name="segment_all_saved">All segments saved successfully</string>
+    <string name="segment_unsaved_title">Save changes before leaving?</string>
+    <string name="segment_unsaved_message">You have unsaved segment edits. Save them before leaving, or discard them.</string>
+    <string name="segment_save_and_leave">Save and leave</string>
+    <string name="segment_discard_and_leave">Discard and leave</string>
+    <string name="segment_save_in_progress">A segment save is already in progress.</string>
 
     <!-- Preview -->
     <string name="preview_description">Video preview at %1$s</string>

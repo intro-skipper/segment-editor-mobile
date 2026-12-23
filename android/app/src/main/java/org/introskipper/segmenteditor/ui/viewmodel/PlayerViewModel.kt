@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -90,7 +90,9 @@ class PlayerViewModel @Inject constructor(
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     // Tracks an in-flight batch save so it can be cancelled before starting a new one
-    private var saveJob: Job? = null
+    // A save changes the item-wide revision. Keep a process-local gate so
+    // duplicate taps cannot send multiple writes with the same ETag.
+    private val segmentSaveMutex = Mutex()
     private var lastProgressReportAtMs: Long = 0L
     private var hasMarkedPlayedForCurrentItem: Boolean = false
     private var hasHandledPlaybackEnded: Boolean = false
@@ -1138,13 +1140,21 @@ class PlayerViewModel @Inject constructor(
      * Saves a segment (creates new or updates existing)
      */
     fun saveSegment(segment: Segment, onComplete: (Result<Segment>) -> Unit) {
+        if (!segmentSaveMutex.tryLock()) {
+            onComplete(Result.failure(Exception(translationService.getString(R.string.segment_save_in_progress))))
+            return
+        }
         viewModelScope.launch {
-            val savedSegment = saveSegmentInternal(segment)
-            if (savedSegment != null) {
-                onComplete(Result.success(savedSegment))
-            } else {
-                val errorMsg = translationService.getString(R.string.error_save_segment_failed)
-                onComplete(Result.failure(Exception(errorMsg)))
+            try {
+                val savedSegment = saveSegmentInternal(segment)
+                if (savedSegment != null) {
+                    onComplete(Result.success(savedSegment))
+                } else {
+                    val errorMsg = translationService.getString(R.string.error_save_segment_failed)
+                    onComplete(Result.failure(Exception(errorMsg)))
+                }
+            } finally {
+                segmentSaveMutex.unlock()
             }
         }
     }
@@ -1159,9 +1169,11 @@ class PlayerViewModel @Inject constructor(
         expectedRevision: String?,
         onComplete: (Result<List<Segment>>) -> Unit
     ) {
-        // Cancel any previous in-flight save to prevent concurrent operations
-        saveJob?.cancel()
-        saveJob = viewModelScope.launch {
+        if (!segmentSaveMutex.tryLock()) {
+            onComplete(Result.failure(Exception(translationService.getString(R.string.segment_save_in_progress))))
+            return
+        }
+        viewModelScope.launch {
             _uiState.update { it.copy(isBatchSaving = true) }
             try {
                 if (expectedRevision.isNullOrBlank()) {
@@ -1207,6 +1219,7 @@ class PlayerViewModel @Inject constructor(
             } finally {
                 // Always clear the saving flag, even on cancellation, so the UI is never stuck
                 _uiState.update { it.copy(isBatchSaving = false) }
+                segmentSaveMutex.unlock()
             }
         }
     }
