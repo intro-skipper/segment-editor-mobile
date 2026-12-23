@@ -16,6 +16,7 @@ def commit = providers.exec {
 android {
     namespace 'org.introskipper.segmenteditor'
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId "org.introskipper.segmenteditor"
