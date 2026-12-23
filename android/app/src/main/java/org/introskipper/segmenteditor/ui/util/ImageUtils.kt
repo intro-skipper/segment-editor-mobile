@@ -6,11 +6,12 @@
 package org.introskipper.segmenteditor.ui.util
 
 import android.content.Context
-import android.graphics.drawable.BitmapDrawable
 import androidx.palette.graphics.Palette
+import coil3.toBitmap
 import coil3.ImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -23,8 +24,8 @@ suspend fun getDominantColor(context: Context, imageUrl: String): Int? {
                 .allowHardware(false) // Palette requires software bitmaps
                 .build()
 
-            val result = (loader.execute(request) as SuccessResult).drawable
-            val bitmap = (result as BitmapDrawable).bitmap
+            val bitmap = (loader.execute(request) as SuccessResult).image?.toBitmap()
+                ?: return@withContext null
 
             val palette = Palette.from(bitmap).generate()
 
